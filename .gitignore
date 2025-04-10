@@ -16,7 +16,13 @@ coverage.xml
 .idea
 .venv
 venv/*
+env/*
+env/
+checkpoints/*
+checkpoints/
 *.out
+*.txt
+*.png
 data/**
 catboost_info/
 .pt_tmp/

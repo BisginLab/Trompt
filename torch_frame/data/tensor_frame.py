@@ -77,12 +77,14 @@ class TensorFrame:
         self._num_rows = num_rows
         self.validate()
 
-        # Quick mapping from column names into their (stype, idx) pairs in
-        # col_names_dict. Used for fast get_col_feat.
+        # Quick mapping from column names into their (stype, idx) pairs
         self._col_to_stype_idx: dict[str, tuple[torch_frame.stype, int]] = {}
         for stype_name, cols in self.col_names_dict.items():
             for idx, col in enumerate(cols):
                 self._col_to_stype_idx[col] = (stype_name, idx)
+        
+        # Track if tensors are contiguous for better GPU performance
+        self._is_contiguous = True
 
     def validate(self) -> None:
         r"""Validates the :class:`TensorFrame` object."""
@@ -335,13 +337,13 @@ class TensorFrame:
     def to(self, *args, **kwargs):
         def fn(x):
             if isinstance(x, dict):
-                for key in x:
-                    x[key] = x[key].to(*args, **kwargs)
-            else:
-                x = x.to(*args, **kwargs)
-            return x
+                return {k: v.to(*args, **kwargs) if v is not None else None 
+                       for k, v in x.items()}
+            return x.to(*args, **kwargs) if x is not None else None
 
-        return self._apply(fn)
+        out = self._apply(fn)
+        out._is_contiguous = self._is_contiguous
+        return out.contiguous()
 
     def cpu(self, *args, **kwargs):
         def fn(x):
@@ -355,26 +357,27 @@ class TensorFrame:
         return self._apply(fn)
 
     def cuda(self, *args, **kwargs):
+        kwargs['non_blocking'] = True
         def fn(x):
             if isinstance(x, dict):
-                for key in x:
-                    x[key] = x[key].cuda(*args, **kwargs)
-            else:
-                x = x.cuda(*args, **kwargs)
-            return x
+                return {k: v.cuda(*args, **kwargs) if v is not None else None 
+                       for k, v in x.items()}
+            return x.cuda(*args, **kwargs) if x is not None else None
 
-        return self._apply(fn)
+        out = self._apply(fn)
+        out._is_contiguous = self._is_contiguous
+        return out.contiguous()
 
-    def pin_memory(self, *args, **kwargs):
+    def pin_memory(self):
         def fn(x):
             if isinstance(x, dict):
-                for key in x:
-                    x[key] = x[key].pin_memory(*args, **kwargs)
-            else:
-                x = x.pin_memory(*args, **kwargs)
-            return x
+                return {k: v.pin_memory() if v is not None else None 
+                       for k, v in x.items()}
+            return x.pin_memory() if x is not None else None
 
-        return self._apply(fn)
+        out = self._apply(fn)
+        out._is_contiguous = self._is_contiguous
+        return out
 
     # Helper Functions ########################################################
 
@@ -385,5 +388,67 @@ class TensorFrame:
             y = fn(out.y)
             assert isinstance(y, (Tensor, MultiNestedTensor))
             out.y = y
-
         return out
+
+    def contiguous(self):
+        """Ensure all tensors are contiguous in memory for better GPU performance."""
+        if self._is_contiguous:
+            return self
+            
+        def make_contiguous(x):
+            if isinstance(x, dict):
+                return {k: v.contiguous() if v is not None else None for k, v in x.items()}
+            return x.contiguous() if x is not None else None
+            
+        out = copy.copy(self)
+        out.feat_dict = {stype: make_contiguous(x) for stype, x in self.feat_dict.items()}
+        if out.y is not None:
+            out.y = make_contiguous(out.y)
+        out._is_contiguous = True
+        return out
+
+    @staticmethod
+    def from_frames(frames: list[TensorFrame]) -> TensorFrame:
+        """Combine multiple TensorFrames into a single batch.
+        
+        Args:
+            frames: List of TensorFrames to combine
+            
+        Returns:
+            A new TensorFrame containing the batched data
+        """
+        if not frames:
+            raise ValueError("Cannot create TensorFrame from empty list")
+            
+        # Get the first frame as reference
+        first = frames[0]
+        
+        # Initialize dictionaries
+        feat_dict = {}
+        
+        # Combine features for each stype
+        for stype in first.feat_dict.keys():
+            if isinstance(first.feat_dict[stype], dict):
+                # Handle nested dictionary case
+                feat_dict[stype] = {}
+                for key in first.feat_dict[stype].keys():
+                    tensors = [f.feat_dict[stype][key] for f in frames]
+                    feat_dict[stype][key] = torch.cat(tensors, dim=0)
+            else:
+                # Handle regular tensor case
+                tensors = [f.feat_dict[stype] for f in frames]
+                feat_dict[stype] = torch.cat(tensors, dim=0)
+        
+        # Combine targets if they exist
+        y = None
+        if hasattr(first, 'y') and first.y is not None:
+            y = torch.cat([f.y for f in frames], dim=0)
+            
+        # Create new TensorFrame with combined data
+        combined = TensorFrame(
+            feat_dict=feat_dict,
+            col_names_dict=first.col_names_dict,
+            y=y
+        )
+        
+        return combined

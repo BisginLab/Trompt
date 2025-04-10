@@ -2,6 +2,7 @@
 from .adult_census_income import AdultCensusIncome
 from .amazon_fine_food_reviews import AmazonFineFoodReviews
 from .amphibians import Amphibians
+from .android_security import AndroidSecurity
 from .bank_marketing import BankMarketing
 from .data_frame_benchmark import DataFrameBenchmark
 from .data_frame_text_benchmark import DataFrameTextBenchmark
@@ -24,6 +25,7 @@ real_world_datasets = [
     'AdultCensusIncome',
     'AmazonFineFoodReviews',
     'Amphibians',
+    'AndroidSecurity',
     'BankMarketing',
     'DataFrameBenchmark',
     'DataFrameTextBenchmark',

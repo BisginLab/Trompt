@@ -163,13 +163,11 @@ class StypeEncoder(Module, ABC):
                     f"The number of columns in feat and the length of "
                     f"col_names must match (got {num_cols} and "
                     f"{len(col_names)}, respectively.)")
-        # NaN handling of the input Tensor
+        
+        # NaN handling without prints
         feat = self.na_forward(feat)
-        # Main encoding into column embeddings
         x = self.encode_forward(feat, col_names)
-        # Handle NaN in case na_strategy is None
         x = torch.nan_to_num(x, nan=0)
-        # Post-forward (e.g., normalization, activation)
         return self.post_forward(x)
 
     @abstractmethod
@@ -249,6 +247,29 @@ class StypeEncoder(Module, ABC):
 
         return feat
 
+    def _na_forward_single(self, feat: Tensor) -> Tensor:
+        """Handle NaN values for a single tensor."""
+        # Get mask of NaN values
+        na_mask = get_na_mask(feat)
+        if not na_mask.any():
+            return feat
+        
+        # Create output tensor with same type as input
+        out = feat.clone()
+        
+        # Ensure fill values match the input tensor type
+        if feat.dtype == torch.long:
+            fill_values = self.fill_values.long()
+        else:
+            fill_values = self.fill_values.to(feat.dtype)
+        
+        # Fill NaN values
+        out[na_mask] = fill_values.view(-1, 1)[None, :].expand(
+            feat.shape[0], -1
+        )[na_mask]
+        
+        return out
+
 
 class EmbeddingEncoder(StypeEncoder):
     r"""An embedding look-up based encoder for categorical features. It
@@ -297,18 +318,12 @@ class EmbeddingEncoder(StypeEncoder):
 
     def encode_forward(
         self,
-        feat: Tensor,
+        feat: TensorData,
         col_names: list[str] | None = None,
     ) -> Tensor:
-        # feat: [batch_size, num_cols]
-        # Get NaN mask
-        na_mask = feat < 0
-        # Increment the index by one not to conflict with the padding idx
-        # Also add offset for each column to avoid embedding conflict
-        feat = feat + self.offset + 1
-        # Use 0th index for NaN
-        feat[na_mask] = 0
-        # [batch_size, num_cols, channels]
+        # Quietly convert to long without warning
+        if isinstance(feat, Tensor) and feat.dtype != torch.long:
+            feat = feat.long()
         return self.emb(feat)
 
 

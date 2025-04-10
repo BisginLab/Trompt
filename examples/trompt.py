@@ -68,10 +68,13 @@ train_tensor_frame = train_dataset.tensor_frame
 val_tensor_frame = val_dataset.tensor_frame
 test_tensor_frame = test_dataset.tensor_frame
 train_loader = DataLoader(
-    train_tensor_frame,
-    batch_size=args.batch_size,
+    train_dataset,
+    batch_size=16,
     shuffle=True,
     pin_memory=True,
+    num_workers=4,
+    persistent_workers=True,
+    drop_last=True,
 )
 val_loader = DataLoader(
     val_tensor_frame,
