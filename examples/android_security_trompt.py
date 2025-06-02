@@ -1,3 +1,4 @@
+# android_security_trompt.py
 """Training script for Trompt model on Android security dataset."""
 import argparse
 import os
@@ -534,12 +535,24 @@ for epoch in range(start_epoch, args.epochs + 1):
         
         # Save best model
         print(f"\nNew best model! Saving to {best_model_path}")
+        # Save vocabulary information
+        vocab_info = {
+            'col_stats': dataset.col_stats,
+            'col_names_dict': train_tensor_frame.col_names_dict,
+            'categorical_dims': {
+                col_name: len(stats[torch_frame.data.stats.StatType.COUNT][0])
+                for col_name, stats in dataset.col_stats.items()
+                if dataset.col_to_stype[col_name] == torch_frame.categorical
+            }
+        }
+
         torch.save({
             'epoch': epoch,
             'model_state_dict': model.state_dict(),
             'val_acc': best_val_acc,
             'test_acc': best_test_acc,
-            'args': vars(args),  # Save configuration with model
+            'args': vars(args),
+            'vocab_info': vocab_info,  # Add vocabulary information
         }, best_model_path)
     else:
         patience_counter += 1  # Increment patience counter
